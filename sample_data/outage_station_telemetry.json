@@ -1,0 +1,89 @@
+{
+  "decision_ts_utc": "2026-04-03T02:30:00Z",
+  "requests": [
+    {
+      "slope_id": "east_ridge_apple_01",
+      "elevation_m": 1180.0,
+      "live_tower": {
+        "station_id": "ST-ER-1180",
+        "online": true,
+        "last_heartbeat_utc": "2026-04-03T02:26:00Z",
+        "canopy_temp_c": -0.7,
+        "dewpoint_temp_c": -2.0,
+        "net_radiation_wm2": -78.0,
+        "wind_speed_mps": 0.55,
+        "leaf_wetness_ratio": 0.77
+      },
+      "contour_neighbors": [
+        {
+          "station_id": "ST-ER-1140",
+          "online": true,
+          "last_heartbeat_utc": "2026-04-03T02:24:00Z",
+          "elevation_m": 1140.0,
+          "distance_km": 1.8,
+          "canopy_temp_c": -0.4,
+          "dewpoint_temp_c": -1.8,
+          "net_radiation_wm2": -75.0,
+          "wind_speed_mps": 0.62,
+          "leaf_wetness_ratio": 0.74
+        }
+      ]
+    },
+    {
+      "slope_id": "south_terrace_cherry_02",
+      "elevation_m": 960.0,
+      "live_tower": {
+        "station_id": "ST-SC-960",
+        "online": true,
+        "last_heartbeat_utc": "2026-04-03T02:28:00Z",
+        "canopy_temp_c": 58.5,
+        "dewpoint_temp_c": -18.0,
+        "net_radiation_wm2": -940.0,
+        "wind_speed_mps": 32.0,
+        "leaf_wetness_ratio": 0.01
+      },
+      "contour_neighbors": [
+        {
+          "station_id": "ST-SC-910",
+          "online": true,
+          "last_heartbeat_utc": "2026-04-03T02:25:00Z",
+          "elevation_m": 910.0,
+          "distance_km": 2.1,
+          "canopy_temp_c": 0.9,
+          "dewpoint_temp_c": -1.1,
+          "net_radiation_wm2": -67.0,
+          "wind_speed_mps": 0.75,
+          "leaf_wetness_ratio": 0.61
+        }
+      ]
+    },
+    {
+      "slope_id": "frost_pocket_valley_03",
+      "elevation_m": 820.0,
+      "live_tower": {
+        "station_id": "ST-FV-820",
+        "online": false,
+        "last_heartbeat_utc": "2026-04-03T00:10:00Z",
+        "canopy_temp_c": -1.2,
+        "dewpoint_temp_c": -1.9,
+        "net_radiation_wm2": -72.0,
+        "wind_speed_mps": 0.4,
+        "leaf_wetness_ratio": 0.80
+      },
+      "contour_neighbors": [
+        {
+          "station_id": "ST-FV-1150",
+          "online": true,
+          "last_heartbeat_utc": "2026-04-03T02:25:00Z",
+          "elevation_m": 1150.0,
+          "distance_km": 6.4,
+          "canopy_temp_c": -1.9,
+          "dewpoint_temp_c": -2.8,
+          "net_radiation_wm2": -84.0,
+          "wind_speed_mps": 0.5,
+          "leaf_wetness_ratio": 0.85
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "baseline_scores": [0.12, 0.25, 0.34, 0.48, 0.61, 0.73, 0.85, 0.91],
+  "current_scores": [0.15, 0.28, 0.37, 0.51, 0.64, 0.76, 0.87, 0.93],
+  "alert_threshold": 0.55,
+  "slices": [
+    {
+      "slice_id": "east_ridge_high",
+      "records": [
+        {"logit": 1.8, "label": 1},
+        {"logit": 1.1, "label": 1},
+        {"logit": 0.4, "label": 0},
+        {"logit": -0.8, "label": 0},
+        {"logit": -1.9, "label": 0}
+      ]
+    },
+    {
+      "slice_id": "south_terrace_all_negative",
+      "records": [
+        {"logit": -0.2, "label": 0},
+        {"logit": -1.1, "label": 0},
+        {"logit": -2.0, "label": 0}
+      ]
+    },
+    {
+      "slice_id": "north_gully_empty_slice",
+      "records": []
+    }
+  ]
+}

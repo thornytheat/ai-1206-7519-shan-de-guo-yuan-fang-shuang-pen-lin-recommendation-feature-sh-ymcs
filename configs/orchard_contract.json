@@ -1,0 +1,32 @@
+{
+  "contract_id": "orchard-frost-microclimate",
+  "version": 1,
+  "active_schema": "v3",
+  "frost_trigger_wet_bulb_c": 1.2,
+  "critical_bud_temp_c": -1.5,
+  "max_station_staleness_sec": 900,
+  "max_contour_elev_delta_m": 120.0,
+  "max_neighbor_dist_km": 4.5,
+  "environmental_lapse_rate_c_per_m": -0.0065,
+  "ood_energy_threshold": 6.5,
+  "calibration_temperature": 1.35,
+  "welford_eps": 1e-8,
+  "max_batch_seq_len": 8,
+  "derived_graph": [
+    {
+      "name": "radiative_cooling_index",
+      "depends_on": ["net_radiation_wm2", "wind_speed_mps"],
+      "formula": "radiative_cooling"
+    },
+    {
+      "name": "evaporative_chill_margin",
+      "depends_on": ["wet_bulb_temp_c", "dewpoint_temp_c", "leaf_wetness_ratio"],
+      "formula": "evaporative_chill"
+    },
+    {
+      "name": "sprinkler_urgency_prior",
+      "depends_on": ["radiative_cooling_index", "evaporative_chill_margin"],
+      "formula": "urgency_prior"
+    }
+  ]
+}

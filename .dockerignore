@@ -1,0 +1,10 @@
+.git/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+test-artifacts/
+tmp/

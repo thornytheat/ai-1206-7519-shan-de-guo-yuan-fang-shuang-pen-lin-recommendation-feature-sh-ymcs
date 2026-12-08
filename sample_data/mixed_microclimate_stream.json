@@ -1,0 +1,65 @@
+{
+  "decision_ts_utc": "2026-04-03T02:30:00Z",
+  "slope_id": "east_ridge_apple_01",
+  "elevation_m": 1180.0,
+  "records": [
+    {
+      "tick_id": "tk-01",
+      "schema_version": "v1",
+      "ts_utc": "2026-04-03T09:45:00+08:00",
+      "temp_f": 34.16,
+      "rel_humidity_pct": 82.0,
+      "wind_kmh": 2.88,
+      "solar_langley_min": -0.095,
+      "leaf_wetness_pct": 64.0,
+      "elev_offset_baro": 100000.18,
+      "frozen_pad_const": 0.85,
+      "dawn_frost_loss_pct": 0.0,
+      "label_settled_ts_utc": "2026-04-03T01:50:00Z"
+    },
+    {
+      "tick_id": "tk-02",
+      "schema_version": "v2",
+      "ts_utc": "2026-04-03T02:05:00Z",
+      "canopy_c": 0.4,
+      "dewpoint_c": -1.7,
+      "wind_mps": 0.65,
+      "net_rad_wm2": -74.0,
+      "leaf_wetness_ratio": 0.72,
+      "elev_offset_baro": 100000.11,
+      "frozen_pad_const": 0.85,
+      "dawn_frost_loss_pct": 4.5,
+      "label_settled_ts_utc": "2026-04-03T02:20:00Z"
+    },
+    {
+      "tick_id": "tk-03",
+      "schema_version": "v3",
+      "ts_utc": "2026-04-03T10:25:00+08:00",
+      "canopy_temp_c": -0.6,
+      "dewpoint_temp_c": -2.1,
+      "wet_bulb_temp_c": -1.2,
+      "net_radiation_wm2": -81.0,
+      "wind_speed_mps": 0.52,
+      "leaf_wetness_ratio": 0.78,
+      "elev_offset_baro": 100000.05,
+      "frozen_pad_const": 0.85,
+      "dawn_frost_loss_pct": 28.0,
+      "label_settled_ts_utc": "2026-04-03T06:40:00Z"
+    },
+    {
+      "tick_id": "tk-04-future",
+      "schema_version": "v3",
+      "ts_utc": "2026-04-03T03:15:00Z",
+      "canopy_temp_c": -4.8,
+      "dewpoint_temp_c": -5.3,
+      "wet_bulb_temp_c": -5.0,
+      "net_radiation_wm2": -96.0,
+      "wind_speed_mps": 0.25,
+      "leaf_wetness_ratio": 0.94,
+      "elev_offset_baro": 99999.84,
+      "frozen_pad_const": 0.85,
+      "dawn_frost_loss_pct": 72.0,
+      "label_settled_ts_utc": "2026-04-03T06:45:00Z"
+    }
+  ]
+}

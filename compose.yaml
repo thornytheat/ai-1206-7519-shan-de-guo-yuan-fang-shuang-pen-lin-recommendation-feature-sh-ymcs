@@ -1,0 +1,18 @@
+services:
+  orchard-mist-feats:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "20019:8000"
+    environment:
+      ORCHARD_HOST: "0.0.0.0"
+      ORCHARD_PORT: "8000"
+      ORCHARD_DB_PATH: "/tmp/orchard_mist_feats.sqlite"
+      ORCHARD_CONTRACT_PATH: "/app/configs/orchard_contract.json"
+      ORCHARD_BASELINES_PATH: "/app/configs/slope_baselines_seed.json"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
