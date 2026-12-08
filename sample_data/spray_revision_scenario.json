@@ -1,0 +1,129 @@
+{
+  "episode_id": "frost-night-2026-04-03",
+  "decision_ts_utc": "2026-04-03T02:30:00Z",
+  "description": "Original frame issued during a station outage gap with warm/stale evidence; a late neighbor-station backfill with a different station set overturns one ridge, confirms another, and adds a new hollow slope. The reconciliation must dispatch only the flipped/new slopes and never re-issue stable slopes.",
+  "original": {
+    "decision_ts_utc": "2026-04-03T02:30:00Z",
+    "note": "original_frame_issued_during_outage_gap",
+    "station_coverage": {
+      "ST-ER-1180-PRIMARY": ["east_ridge_apple_01"],
+      "ST-SC-960-PRIMARY": ["south_terrace_cherry_02"],
+      "baseline:frost_pocket_valley_03:02": ["frost_pocket_valley_03"]
+    },
+    "stations": [
+      {"station_id": "ST-ER-1180-PRIMARY", "tier": "live_tower", "last_heartbeat_utc": "2026-04-03T02:26:00Z"},
+      {"station_id": "ST-SC-960-PRIMARY", "tier": "live_tower", "last_heartbeat_utc": "2026-04-03T02:28:00Z"},
+      {"station_id": "baseline:frost_pocket_valley_03:02", "tier": "slope_baseline"}
+    ],
+    "slopes": [
+      {
+        "slope_id": "east_ridge_apple_01",
+        "elevation_m": 1180.0,
+        "evidence_tier": "live_tower",
+        "source_station_ids": ["ST-ER-1180-PRIMARY"],
+        "wet_bulb_temp_c": 1.85,
+        "canopy_temp_c": 3.2,
+        "dewpoint_temp_c": 1.0,
+        "net_radiation_wm2": -52.0,
+        "wind_speed_mps": 1.1,
+        "leaf_wetness_ratio": 0.55,
+        "calibrated_frost_prob": 0.08
+      },
+      {
+        "slope_id": "south_terrace_cherry_02",
+        "elevation_m": 960.0,
+        "evidence_tier": "live_tower",
+        "source_station_ids": ["ST-SC-960-PRIMARY"],
+        "wet_bulb_temp_c": 0.75,
+        "canopy_temp_c": 0.9,
+        "dewpoint_temp_c": -1.1,
+        "net_radiation_wm2": -67.0,
+        "wind_speed_mps": 0.75,
+        "leaf_wetness_ratio": 0.61,
+        "calibrated_frost_prob": 0.62
+      },
+      {
+        "slope_id": "frost_pocket_valley_03",
+        "elevation_m": 820.0,
+        "evidence_tier": "slope_baseline",
+        "source_station_ids": ["baseline:frost_pocket_valley_03:02"],
+        "wet_bulb_temp_c": -1.7,
+        "canopy_temp_c": -2.1,
+        "dewpoint_temp_c": -2.5,
+        "net_radiation_wm2": -86.0,
+        "wind_speed_mps": 0.2,
+        "leaf_wetness_ratio": 0.9,
+        "calibrated_frost_prob": 0.88
+      }
+    ]
+  },
+  "backfills": [
+    {
+      "backfill_id": "BF-20260403-0247-NEIGHBOR-MESH",
+      "decision_ts_utc": "2026-04-03T02:47:00Z",
+      "expected_revision_no": 1,
+      "note": "late contour neighbor mesh with a completely different station set",
+      "station_coverage": {
+        "ST-ER-N1140": ["east_ridge_apple_01"],
+        "ST-SC-N910": ["south_terrace_cherry_02"],
+        "ST-NH-1050": ["north_frost_hollow_04"],
+        "ST-ORCHARD-GATE": ["outside_gate_slope_99"]
+      },
+      "stations": [
+        {"station_id": "ST-ER-N1140", "tier": "contour_neighbor", "elevation_m": 1140.0, "distance_km": 1.8},
+        {"station_id": "ST-SC-N910", "tier": "contour_neighbor", "elevation_m": 910.0, "distance_km": 2.1},
+        {"station_id": "ST-NH-1050", "tier": "contour_neighbor", "elevation_m": 1050.0, "distance_km": 3.2},
+        {"station_id": "ST-ORCHARD-GATE", "tier": "contour_neighbor", "elevation_m": 700.0, "distance_km": 5.9}
+      ],
+      "slopes": [
+        {
+          "slope_id": "east_ridge_apple_01",
+          "elevation_m": 1180.0,
+          "evidence_tier": "contour_neighbor",
+          "source_station_ids": ["ST-ER-N1140"],
+          "wet_bulb_temp_c": -0.35,
+          "canopy_temp_c": -0.6,
+          "dewpoint_temp_c": -2.0,
+          "net_radiation_wm2": -78.0,
+          "wind_speed_mps": 0.62,
+          "leaf_wetness_ratio": 0.74,
+          "calibrated_frost_prob": 0.71
+        },
+        {
+          "slope_id": "south_terrace_cherry_02",
+          "elevation_m": 960.0,
+          "evidence_tier": "contour_neighbor",
+          "source_station_ids": ["ST-SC-N910"],
+          "wet_bulb_temp_c": 0.7,
+          "canopy_temp_c": 0.9,
+          "dewpoint_temp_c": -1.1,
+          "net_radiation_wm2": -67.0,
+          "wind_speed_mps": 0.75,
+          "leaf_wetness_ratio": 0.61,
+          "calibrated_frost_prob": 0.6
+        },
+        {
+          "slope_id": "north_frost_hollow_04",
+          "elevation_m": 1050.0,
+          "evidence_tier": "contour_neighbor",
+          "source_station_ids": ["ST-NH-1050"],
+          "wet_bulb_temp_c": -0.9,
+          "canopy_temp_c": -1.3,
+          "dewpoint_temp_c": -2.4,
+          "net_radiation_wm2": -83.0,
+          "wind_speed_mps": 0.45,
+          "leaf_wetness_ratio": 0.82,
+          "calibrated_frost_prob": 0.66
+        }
+      ]
+    }
+  ],
+  "expected_outcome": {
+    "original_dispatch_slopes": ["south_terrace_cherry_02", "frost_pocket_valley_03"],
+    "backfill_changed_slopes": ["east_ridge_apple_01"],
+    "backfill_added_slopes": ["north_frost_hollow_04"],
+    "backfill_dispatch_slopes": ["east_ridge_apple_01", "north_frost_hollow_04"],
+    "stable_no_redispatch_slopes": ["south_terrace_cherry_02", "frost_pocket_valley_03"],
+    "ignored_unmatched_coverage_slopes": ["outside_gate_slope_99"]
+  }
+}

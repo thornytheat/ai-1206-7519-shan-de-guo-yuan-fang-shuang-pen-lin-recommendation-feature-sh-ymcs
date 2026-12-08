@@ -9,13 +9,19 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from .dew_schema_bridge import CyclicFeatureGraphError, SchemaMigrationError
 from .mist_batch_pack import MistBatchPackService
 from .orchard_feat_vault import RollbackTargetMissingError, StaleContractVersionError
 from .pipeline import OrchardMistPipeline
 from .slope_stream_guard import TimestampParseError
+from .spray_revision import (
+    BackfillIdempotencyConflictError,
+    EpisodeAlreadyIssuedError,
+    EpisodeNotFoundError,
+    RevisionConflictError,
+)
 
 
 ROUTE_CATALOG: tuple[dict[str, str], ...] = (
@@ -33,6 +39,13 @@ ROUTE_CATALOG: tuple[dict[str, str], ...] = (
     {"method": "GET", "path": "/api/v1/audit/entries", "summary": "Verify and list provenance hash chain"},
     {"method": "POST", "path": "/api/v1/audit/export", "summary": "Atomic fsync + os.replace JSON export"},
     {"method": "POST", "path": "/api/v1/eval/drift", "summary": "Offline PSI drift & calibration probe"},
+    {"method": "POST", "path": "/api/v1/revision/issue", "summary": "Register issued original spray recommendation frame (revision 1)"},
+    {"method": "POST", "path": "/api/v1/revision/backfill", "summary": "Idempotent slope-diff backfill revision with optimistic revision lock"},
+    {"method": "POST", "path": "/api/v1/revision/agreement", "summary": "Verify scheduler read-back vs audit digest agreement"},
+    {"method": "GET", "path": "/api/v1/revision/current", "summary": "Scheduler read-back of the current authoritative revision"},
+    {"method": "GET", "path": "/api/v1/revision/history", "summary": "List monotonic revision trail for an episode"},
+    {"method": "GET", "path": "/api/v1/revision/detail", "summary": "Fetch one frozen revision under its original contract 口径"},
+    {"method": "GET", "path": "/api/v1/revision/dispatch", "summary": "List dispatch commands and effective per-slope spray state"},
 )
 
 
@@ -118,6 +131,70 @@ def create_http_server(
                 rep = engine.feat_audit.verify_chain(active_config_hash=active.config_hash)
                 self._send_json(HTTPStatus.OK, {"ok": True, "audit": rep.to_dict()})
                 return
+            if path == "/api/v1/recommendations/current":
+                path = "/api/v1/revision/current"
+            if path.startswith("/api/v1/revision/"):
+                query = parse_qs(parsed_url.query)
+
+                def _q(name: str, default: str | None = None) -> str | None:
+                    values = query.get(name)
+                    return values[0] if values else default
+
+                try:
+                    if path == "/api/v1/revision/current":
+                        episode_id = _q("episode_id")
+                        if not episode_id:
+                            raise BadRequestPayloadError("Query parameter 'episode_id' is required")
+                        result = engine.revision_ledger.read_current_result(episode_id)
+                        self._send_json(HTTPStatus.OK, {"ok": True, "result": result.to_dict()})
+                        return
+                    if path == "/api/v1/revision/history":
+                        episode_id = _q("episode_id")
+                        if not episode_id:
+                            raise BadRequestPayloadError("Query parameter 'episode_id' is required")
+                        revisions = [snap.to_dict() for snap in engine.revision_ledger.list_revisions(episode_id)]
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {"ok": True, "episode_id": episode_id, "revisions": revisions},
+                        )
+                        return
+                    if path == "/api/v1/revision/detail":
+                        episode_id = _q("episode_id")
+                        if not episode_id:
+                            raise BadRequestPayloadError("Query parameter 'episode_id' is required")
+                        revision_no_raw = _q("revision_no")
+                        revision_no = int(revision_no_raw) if revision_no_raw else None
+                        snapshot = engine.revision_ledger.get_revision(episode_id, revision_no)
+                        frame = engine.revision_ledger.get_issued_frame(snapshot.revision_id)
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {"ok": True, "revision": snapshot.to_dict(), "audit_entry": frame["audit_entry"]},
+                        )
+                        return
+                    if path == "/api/v1/revision/dispatch":
+                        episode_id = _q("episode_id")
+                        if not episode_id:
+                            raise BadRequestPayloadError("Query parameter 'episode_id' is required")
+                        revision_no_raw = _q("revision_no")
+                        revision_no = int(revision_no_raw) if revision_no_raw else None
+                        commands = engine.revision_ledger.list_dispatch_commands(episode_id, revision_no)
+                        state = engine.revision_ledger.read_dispatch_state(episode_id)
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {
+                                "ok": True,
+                                "episode_id": episode_id,
+                                "commands": [c.to_dict() for c in commands],
+                                "dispatch_state": state,
+                            },
+                        )
+                        return
+                except EpisodeNotFoundError as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error_code": exc.code, "error": str(exc)})
+                    return
+                except (BadRequestPayloadError, ValueError) as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                    return
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"Unknown route: {path}"})
 
         def do_POST(self) -> None:  # noqa: N802
@@ -232,7 +309,62 @@ def create_http_server(
                     )
                     self._send_json(HTTPStatus.OK, {"ok": True, "probe": rep.to_dict()})
                     return
+                if path in ("/api/v1/revision/issue", "/api/v1/recommendations/issue"):
+                    if "episode_id" not in payload or "slopes" not in payload:
+                        raise BadRequestPayloadError("Requires 'episode_id' and 'slopes'")
+                    res = engine.revision_ledger.register_original(
+                        episode_id=str(payload["episode_id"]),
+                        slopes=payload["slopes"],
+                        decision_ts_utc=str(payload.get("decision_ts_utc") or "2026-04-03T02:30:00Z"),
+                        contract=payload.get("contract"),
+                        idempotency_key=payload.get("idempotency_key"),
+                        station_coverage=payload.get("station_coverage"),
+                        stations=payload.get("stations"),
+                        note=str(payload.get("note") or "api_original"),
+                    )
+                    self._send_json(HTTPStatus.OK, {"ok": True, "result": res.to_dict()})
+                    return
+                if path in (
+                    "/api/v1/revision/backfill",
+                    "/api/v1/backfill",
+                    "/api/v1/recommendations/backfill",
+                ):
+                    if "episode_id" not in payload or "slopes" not in payload:
+                        raise BadRequestPayloadError("Requires 'episode_id' and 'slopes'")
+                    backfill_key = payload.get("backfill_id") or payload.get("idempotency_key")
+                    if not backfill_key:
+                        raise BadRequestPayloadError("Requires 'backfill_id' (idempotency key)")
+                    expected = payload.get("expected_revision_no", payload.get("base_revision_no"))
+                    res = engine.revision_ledger.submit_backfill(
+                        episode_id=str(payload["episode_id"]),
+                        backfill_id=str(backfill_key),
+                        slopes=payload["slopes"],
+                        decision_ts_utc=str(payload.get("decision_ts_utc") or "2026-04-03T02:30:00Z"),
+                        contract=payload.get("contract"),
+                        expected_revision_no=int(expected) if expected is not None else None,
+                        station_coverage=payload.get("station_coverage"),
+                        stations=payload.get("stations"),
+                        note=str(payload.get("note") or "api_backfill"),
+                    )
+                    self._send_json(HTTPStatus.OK, {"ok": True, "result": res.to_dict()})
+                    return
+                if path == "/api/v1/revision/agreement":
+                    episode_id = payload.get("episode_id")
+                    report = engine.revision_ledger.verify_audit_agreement(
+                        str(episode_id) if episode_id else None
+                    )
+                    self._send_json(HTTPStatus.OK, {"ok": True, "agreement": report.to_dict()})
+                    return
                 self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"Unknown route: {path}"})
+            except EpisodeNotFoundError as exc:
+                self._send_json(
+                    HTTPStatus.NOT_FOUND, {"ok": False, "error_code": exc.code, "error": str(exc)}
+                )
+            except (RevisionConflictError, BackfillIdempotencyConflictError, EpisodeAlreadyIssuedError) as exc:
+                self._send_json(
+                    HTTPStatus.CONFLICT,
+                    {"ok": False, "error_code": getattr(exc, "code", "REVISION_CONFLICT"), "error": str(exc)},
+                )
             except StaleContractVersionError as exc:
                 self._send_json(HTTPStatus.CONFLICT, {"ok": False, "error": str(exc)})
             except (

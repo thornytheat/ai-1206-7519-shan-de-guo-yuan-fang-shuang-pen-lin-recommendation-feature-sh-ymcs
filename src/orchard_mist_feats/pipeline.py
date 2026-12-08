@@ -16,6 +16,7 @@ from .orchard_drift_eval import OrchardDriftEvalService
 from .orchard_feat_vault import OrchardFeatVaultService
 from .orchard_wal_db import OrchardWalStore
 from .slope_stream_guard import SlopeStreamGuardService
+from .spray_revision import SprayRevisionLedgerService
 from .station_outage_mux import SlopeBaselineSnapshot, StationOutageMuxService
 
 
@@ -58,6 +59,18 @@ class OrchardMistPipeline:
         self.feat_vault = OrchardFeatVaultService(self.store)
         self.feat_audit = FrostFeatAuditService(self.store)
         self.drift_eval = OrchardDriftEvalService()
+        # Vocabulary aliases for scheduler-facing callers.
+        self.revision_ledger = SprayRevisionLedgerService(
+            self.store,
+            audit=self.feat_audit,
+            contract_provider=self.feat_vault.get_active_contract,
+        )
+        self.spray_revision_ledger = self.revision_ledger
+        self.spray_revision = self.revision_ledger
+        self.spray_revision_reconciler = self.revision_ledger
+        self.revision_reconciler = self.revision_ledger
+        self.recommendation_ledger = self.revision_ledger
+        self.backfill_reconciler = self.revision_ledger
 
         contract_seed = _load_json_if_exists(resolved_contract)
         self.feat_vault.bootstrap_contract(contract_seed)
@@ -308,3 +321,177 @@ class OrchardMistPipeline:
                 "total_outage_baseline_fallback": off_res.to_dict(),
                 "empty_slice_drift": drift.to_dict(),
             }
+
+    # ------------------------------------------------- spray revision reconciliation
+    def build_revision_slope_input(
+        self,
+        spec: dict[str, Any],
+        decision_ts_utc: str,
+        contract: OrchardContractSnapshot | None,
+    ) -> dict[str, Any]:
+        """Normalize one scenario slope spec into a ledger-ready evidence mapping.
+
+        Pre-evaluated evidence (top-level microclimate metrics or an ``evidence`` object) is
+        passed straight through to the ledger's deterministic rule.  Raw ``records`` / station
+        telemetry is run through the causal guard, schema bridge and 3-tier station mux so the
+        revision uses the same physical operators as the main featurize entry.
+        """
+        if not isinstance(spec, dict):
+            return spec
+        metric_keys = (
+            "wet_bulb_temp_c",
+            "canopy_temp_c",
+            "dewpoint_temp_c",
+            "net_radiation_wm2",
+            "calibrated_frost_prob",
+        )
+        if isinstance(spec.get("evidence"), dict) or any(k in spec for k in metric_keys):
+            return dict(spec)
+
+        slope_id = str(spec.get("slope_id") or "default_slope")
+        elevation_m = float(spec.get("elevation_m", 1000.0))
+        cfg = contract.payload if contract is not None else {}
+        config_hash = contract.config_hash if contract is not None else "bootstrap"
+        active_schema = contract.active_schema if contract is not None else "v3"
+        critical_bud = float(cfg.get("critical_bud_temp_c", -1.5))
+
+        metrics: dict[str, Any] = {}
+        source_ids: list[str] = []
+        tier = str(spec.get("evidence_tier") or "feature_pipeline")
+
+        records = spec.get("records")
+        if isinstance(records, list) and records:
+            guarded = self.stream_guard.enforce_causal_cutoff(
+                records=records,
+                decision_ts_utc=decision_ts_utc,
+                slope_id=slope_id,
+            )
+            migrated_frames = [
+                self.schema_bridge.migrate_record(
+                    raw_record=tick.to_dict(),
+                    schema_version=tick.schema_version,
+                    config_hash=config_hash,
+                    critical_bud_temp_c=critical_bud,
+                    derived_graph=cfg.get("derived_graph", ()),
+                    target_schema=active_schema,
+                )
+                for tick in guarded.accepted_ticks
+            ]
+            if migrated_frames:
+                latest = migrated_frames[-1]
+                metrics["wet_bulb_temp_c"] = latest.wet_bulb_temp_c
+                metrics["canopy_temp_c"] = latest.canopy_temp_c
+                metrics["dewpoint_temp_c"] = latest.dewpoint_temp_c
+                metrics["net_radiation_wm2"] = latest.net_radiation_wm2
+
+        hour_bucket = decision_ts_utc[11:13] if len(decision_ts_utc) >= 13 else "02"
+        baseline_dict = self.store.lookup_slope_baseline(slope_id, hour_bucket)
+        baseline_snap = SlopeBaselineSnapshot.from_dict(baseline_dict) if baseline_dict else None
+
+        if spec.get("live_tower") is not None or spec.get("contour_neighbors"):
+            station_res = self.station_mux.resolve_station(
+                slope_id=slope_id,
+                slope_elevation_m=elevation_m,
+                decision_ts_utc=decision_ts_utc,
+                live_tower=spec.get("live_tower"),
+                contour_neighbors=spec.get("contour_neighbors") or [],
+                baseline=baseline_snap,
+                config_hash=config_hash,
+                max_staleness_sec=int(cfg.get("max_station_staleness_sec", 900)),
+                max_contour_elev_delta_m=float(cfg.get("max_contour_elev_delta_m", 120.0)),
+                max_neighbor_dist_km=float(cfg.get("max_neighbor_dist_km", 4.5)),
+                lapse_rate_c_per_m=float(cfg.get("environmental_lapse_rate_c_per_m", -0.0065)),
+                ood_energy_threshold=float(cfg.get("ood_energy_threshold", 6.5)),
+                calibration_temperature=float(cfg.get("calibration_temperature", 1.35)),
+                critical_bud_temp_c=critical_bud,
+            )
+            metrics.setdefault("canopy_temp_c", station_res.canopy_temp_c)
+            metrics.setdefault("dewpoint_temp_c", station_res.dewpoint_temp_c)
+            metrics.setdefault("net_radiation_wm2", station_res.net_radiation_wm2)
+            metrics["calibrated_frost_prob"] = station_res.ood_assessment.calibrated_frost_prob
+            tier = station_res.selected_tier
+            source_ids.append(station_res.source_station_id)
+
+        output: dict[str, Any] = {
+            "slope_id": slope_id,
+            "evidence_tier": tier,
+            "source_station_ids": source_ids,
+        }
+        output.update(metrics)
+        for passthrough_key in ("recommended", "reason_code", "source_station_id", "station_id", "decision_score"):
+            if passthrough_key in spec:
+                output[passthrough_key] = spec[passthrough_key]
+        if spec.get("source_station_ids"):
+            output["source_station_ids"] = list(
+                dict.fromkeys([str(s) for s in spec["source_station_ids"]] + source_ids)
+            )
+        return output
+
+    def run_revision_scenario(self, scenario: dict[str, Any]) -> dict[str, Any]:
+        """Execute an original frame followed by ordered backfill revisions.
+
+        Returns the original issuance, every idempotent backfill outcome, the current scheduler
+        read-back, and the audit-agreement verification for one episode scenario.
+        """
+        episode_id = str(scenario["episode_id"])
+        decision_ts = str(scenario.get("decision_ts_utc") or "2026-04-03T02:30:00Z")
+        contract = self.feat_vault.get_active_contract()
+
+        original = scenario.get("original") or {}
+        original_ts = str(original.get("decision_ts_utc") or decision_ts)
+        original_slopes = [
+            self.build_revision_slope_input(spec, original_ts, contract)
+            for spec in original.get("slopes", [])
+        ]
+        original_result = self.revision_ledger.register_original(
+            episode_id=episode_id,
+            slopes=original_slopes,
+            decision_ts_utc=original_ts,
+            contract=contract,
+            idempotency_key=original.get("idempotency_key"),
+            station_coverage=original.get("station_coverage"),
+            stations=original.get("stations"),
+            note=str(original.get("note") or "scenario_original"),
+        )
+
+        backfill_outputs: list[dict[str, Any]] = []
+        for backfill in scenario.get("backfills", []) or []:
+            backfill_ts = str(backfill.get("decision_ts_utc") or decision_ts)
+            backfill_slopes = [
+                self.build_revision_slope_input(spec, backfill_ts, contract)
+                for spec in backfill.get("slopes", [])
+            ]
+            backfill_result = self.revision_ledger.submit_backfill(
+                episode_id=episode_id,
+                backfill_id=str(backfill["backfill_id"]),
+                slopes=backfill_slopes,
+                decision_ts_utc=backfill_ts,
+                expected_revision_no=backfill.get("expected_revision_no"),
+                station_coverage=backfill.get("station_coverage"),
+                stations=backfill.get("stations"),
+                note=str(backfill.get("note") or "scenario_backfill"),
+            )
+            backfill_outputs.append(backfill_result.to_dict())
+
+        current = self.revision_ledger.read_current_result(episode_id)
+        agreement = self.revision_ledger.verify_audit_agreement(episode_id)
+        chain_report = self.feat_audit.verify_chain(active_config_hash=contract.config_hash)
+        return {
+            "mode": "revision_scenario",
+            "episode_id": episode_id,
+            "decision_ts_utc": decision_ts,
+            "contract": contract.to_dict(),
+            "original": original_result.to_dict(),
+            "backfills": backfill_outputs,
+            "current": current.to_dict(),
+            "agreement": agreement.to_dict(),
+            "audit_chain_valid": chain_report.chain_valid,
+            "audit_entries_total": chain_report.total_entries,
+            "dispatch_state": self.revision_ledger.read_dispatch_state(episode_id),
+        }
+
+    def run_revision_demo(self) -> dict[str, Any]:
+        """Load and run the bundled station-difference backfill reconciliation scenario."""
+        root = _project_root()
+        scenario = _load_json_if_exists(root / "sample_data" / "spray_revision_scenario.json") or {}
+        return self.run_revision_scenario(scenario)

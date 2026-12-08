@@ -22,6 +22,7 @@ DEFAULT_CONTRACT_PAYLOAD: dict[str, Any] = {
     "version": 1,
     "active_schema": "v3",
     "frost_trigger_wet_bulb_c": 1.2,
+    "frost_probability_threshold": 0.55,
     "critical_bud_temp_c": -1.5,
     "max_station_staleness_sec": 900,
     "max_contour_elev_delta_m": 120.0,

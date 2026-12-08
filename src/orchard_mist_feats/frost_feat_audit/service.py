@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 from pathlib import Path
@@ -54,6 +55,14 @@ def audit_cache_stats() -> dict[str, Any]:
         }
 
 
+def clear_audit_summary_cache() -> int:
+    """Clear the verified-chain summary cache after an out-of-band chain append."""
+    with _AUDIT_CACHE_LOCK:
+        cleared = len(_AUDIT_SUMMARY_CACHE)
+        _AUDIT_SUMMARY_CACHE.clear()
+        return cleared
+
+
 def compute_entry_hash(
     prev_hash: str,
     frame_id: str,
@@ -93,32 +102,58 @@ class FrostFeatAuditService:
         """Append a feature frame provenance link inside an immediate WAL transaction."""
         now_iso = utc_now_iso()
         payload_copy = dict(payload)
-        payload_json = json.dumps(payload_copy, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
         with self.store.immediate_tx() as conn:
-            last = conn.execute(
-                "SELECT entry_hash FROM provenance_chain_records ORDER BY seq_no DESC LIMIT 1"
-            ).fetchone()
-            prev_hash = str(last["entry_hash"]) if last is not None else GENESIS_HASH
-            entry_hash = compute_entry_hash(
-                prev_hash=prev_hash,
+            entry = self.append_frame_record_in_conn(
+                conn,
                 frame_id=frame_id,
                 slope_id=slope_id,
                 config_hash=config_hash,
                 payload=payload_copy,
+                now_iso=now_iso,
             )
-            cur = conn.execute(
-                """
-                INSERT INTO provenance_chain_records
-                    (frame_id, slope_id, config_hash, prev_hash, entry_hash, payload_json, recorded_utc)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (frame_id, slope_id, config_hash, prev_hash, entry_hash, payload_json, now_iso),
-            )
-            seq_no = int(cur.lastrowid or 0)
 
-        with _AUDIT_CACHE_LOCK:
-            _AUDIT_SUMMARY_CACHE.clear()
+        clear_audit_summary_cache()
+        return entry
+
+    def append_frame_record_in_conn(
+        self,
+        conn: sqlite3.Connection,
+        frame_id: str,
+        slope_id: str,
+        config_hash: str,
+        payload: dict[str, Any],
+        now_iso: str | None = None,
+    ) -> AuditChainEntry:
+        """Append a chain link using an existing open immediate transaction connection.
+
+        Allows higher-level ledgers to commit their own tables and the audit chain link
+        atomically so scheduler read-back and audit can never disagree.
+        """
+        now_iso = now_iso or utc_now_iso()
+        payload_copy = dict(payload)
+        payload_json = json.dumps(payload_copy, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+        last = conn.execute(
+            "SELECT entry_hash FROM provenance_chain_records ORDER BY seq_no DESC LIMIT 1"
+        ).fetchone()
+        prev_hash = str(last["entry_hash"]) if last is not None else GENESIS_HASH
+        entry_hash = compute_entry_hash(
+            prev_hash=prev_hash,
+            frame_id=frame_id,
+            slope_id=slope_id,
+            config_hash=config_hash,
+            payload=payload_copy,
+        )
+        cur = conn.execute(
+            """
+            INSERT INTO provenance_chain_records
+                (frame_id, slope_id, config_hash, prev_hash, entry_hash, payload_json, recorded_utc)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (frame_id, slope_id, config_hash, prev_hash, entry_hash, payload_json, now_iso),
+        )
+        seq_no = int(cur.lastrowid or 0)
 
         return AuditChainEntry(
             seq_no=seq_no,
@@ -129,6 +164,33 @@ class FrostFeatAuditService:
             entry_hash=entry_hash,
             payload=payload_copy,
             recorded_utc=now_iso,
+        )
+
+    def get_entry_by_frame_id(self, frame_id: str) -> AuditChainEntry | None:
+        """Fetch a single provenance chain entry by its stable frame id."""
+        with self.store.read_session() as conn:
+            row = conn.execute(
+                """
+                SELECT seq_no, frame_id, slope_id, config_hash, prev_hash, entry_hash,
+                       payload_json, recorded_utc
+                FROM provenance_chain_records
+                WHERE frame_id = ?
+                ORDER BY seq_no DESC
+                LIMIT 1
+                """,
+                (frame_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return AuditChainEntry(
+            seq_no=int(row["seq_no"]),
+            frame_id=str(row["frame_id"]),
+            slope_id=str(row["slope_id"]),
+            config_hash=str(row["config_hash"]),
+            prev_hash=str(row["prev_hash"]),
+            entry_hash=str(row["entry_hash"]),
+            payload=json.loads(row["payload_json"]),
+            recorded_utc=str(row["recorded_utc"]),
         )
 
     def verify_chain(

@@ -11,6 +11,7 @@ from .contracts import (
 from .service import (
     FrostFeatAuditService,
     audit_cache_stats,
+    clear_audit_summary_cache,
     invalidate_audit_cache,
 )
 
@@ -21,5 +22,6 @@ __all__ = [
     "FrostFeatAuditService",
     "ProvenanceTamperError",
     "audit_cache_stats",
+    "clear_audit_summary_cache",
     "invalidate_audit_cache",
 ]

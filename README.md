@@ -6,7 +6,7 @@
 
 ## 核心子包架构
 
-`src/orchard_mist_feats/` 包含 8 个物理独立的业务子包与顶层编排层：
+`src/orchard_mist_feats/` 包含 9 个物理独立的业务子包与顶层编排层：
 
 - `slope_stream_guard`：强制因果时间截断守卫，隔离决策时刻之后的未来气象点位与黎明后霜冻定损标签，确保历史特征帧零穿越。
 - `dew_schema_bridge`：跨代微气候契约（`v1` 华氏度/相对湿度、`v2` 摄氏度/露点、`v3` 湿球温度与饱和水汽压差）算子迁移、派生特征图环路检测与 `config_hash` 缓存。
@@ -16,6 +16,7 @@
 - `orchard_feat_vault`：基于 SQLite WAL `BEGIN IMMEDIATE` 事务与单调 `expected_version` 乐观锁的契约版本库，支持升版、回滚、不可写路径降级兜底及下游三模块缓存失效广播。
 - `frost_feat_audit`：SHA-256 哈希链特征溯源审计台账，支持 `config_hash` 摘要缓存、篡改检测及临时文件 `fsync + os.replace` 原子 JSON 导出。
 - `orchard_drift_eval`：离线特征漂移（PSI）与防霜预警校准探针（PR-AUC / F1 / ECE / Brier），对空切片与全负样本分桶提供显式安全状态码。
+- `spray_revision`：喷淋推荐修订对账台账。原帧立即签发为 `revision=1` 供调度不等补报直接执行；迟到邻站补报以 `backfill_id` 幂等键与 `expected_revision_no` 乐观锁落为单调新修订，按站点覆盖关系逐坡面比对推荐布尔翻转，只对真正换判的坡面生成 `START_SPRAY/STOP_SPRAY` 指令（漏降温的 `False→True` 必发、站点更换但结论稳定的坡面不重发、未覆盖坡面原样结转、无关覆盖坡面忽略）；并发重试只生效一次且调度回读与审计哈希认同一份结果；每条修订冻结当时的契约版本/`config_hash`/阈值口径，契约回滚后已发帧仍按原口径查回，陈旧请求被 `STALE_REVISION` 拒绝。
 
 ## 快速运行与验证
 
@@ -44,6 +45,12 @@ PYTHONPATH=src python3 -m orchard_mist_feats.cli contract --action rollback --to
 
 # 离线漂移与霜冻校准分桶探针
 PYTHONPATH=src python3 -m orchard_mist_feats.cli probe --input sample_data/frost_eval_slices.json
+
+# 喷淋推荐原帧签发 + 异站补报坡面级修订对账演示（含并发幂等与审计认同）
+PYTHONPATH=src python3 -m orchard_mist_feats.cli revision-demo
+PYTHONPATH=src python3 -m orchard_mist_feats.cli revision --action scenario --input sample_data/spray_revision_scenario.json
+PYTHONPATH=src python3 -m orchard_mist_feats.cli revision --action current --episode-id frost-night-2026-04-03
+PYTHONPATH=src python3 -m orchard_mist_feats.cli backfill --input /path/to/backfill_request.json
 ```
 
 ### 3. 启动标准库 HTTP API 服务（默认端口 8000，Compose 映射 `20019:8000`）
@@ -64,6 +71,11 @@ PYTHONPATH=src python3 -m orchard_mist_feats.server
 - `GET /api/v1/contract/state`、`POST /api/v1/contract/upgrade`、`POST /api/v1/contract/rollback`：契约台账管理
 - `GET /api/v1/audit/entries`、`POST /api/v1/audit/export`：哈希链稽核与原子导出
 - `POST /api/v1/eval/drift`：离线漂移与校准探针
+- `POST /api/v1/revision/issue`：签发原帧喷淋推荐（ episode `revision=1`，重复签发幂等回放）
+- `POST /api/v1/revision/backfill`：提交幂等补报修订（`backfill_id` 去重 + `expected_revision_no` 乐观锁 + 坡面差异分发）
+- `GET /api/v1/revision/current`、`/history`、`/detail`、`/dispatch`：调度回读现行修订、修订轨迹、原口径冻结帧与指令状态
+- `POST /api/v1/revision/agreement`：校验调度回读摘要与审计哈希链认同一致
+- 兼容别名：`POST /api/v1/backfill`、`POST /api/v1/recommendations/issue|backfill`、`GET /api/v1/recommendations/current`
 
 ### 4. Docker Compose 启动
 

@@ -74,6 +74,59 @@ class OrchardWalStore:
         payload_json TEXT NOT NULL,
         recorded_utc TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS spray_episode_pointer (
+        episode_id TEXT PRIMARY KEY,
+        current_revision_no INTEGER NOT NULL,
+        current_revision_id TEXT NOT NULL,
+        updated_utc TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS spray_episode_revisions (
+        episode_id TEXT NOT NULL,
+        revision_no INTEGER NOT NULL,
+        revision_id TEXT NOT NULL UNIQUE,
+        kind TEXT NOT NULL,
+        idempotency_key TEXT,
+        parent_revision_no INTEGER,
+        decision_ts_utc TEXT NOT NULL,
+        created_utc TEXT NOT NULL,
+        contract_version INTEGER NOT NULL,
+        config_hash TEXT NOT NULL,
+        threshold_json TEXT NOT NULL,
+        recommendations_json TEXT NOT NULL,
+        station_coverage_json TEXT NOT NULL,
+        station_ids_json TEXT NOT NULL,
+        diffs_json TEXT NOT NULL,
+        dispatch_json TEXT NOT NULL,
+        station_diff_json TEXT NOT NULL,
+        content_digest TEXT NOT NULL,
+        result_digest TEXT NOT NULL,
+        audit_seq_no INTEGER,
+        audit_entry_hash TEXT,
+        PRIMARY KEY (episode_id, revision_no)
+    );
+    CREATE TABLE IF NOT EXISTS spray_revision_idempotency (
+        episode_id TEXT NOT NULL,
+        idempotency_key TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        revision_no INTEGER NOT NULL,
+        created_utc TEXT NOT NULL,
+        PRIMARY KEY (episode_id, idempotency_key)
+    );
+    CREATE TABLE IF NOT EXISTS spray_dispatch_commands (
+        command_id TEXT PRIMARY KEY,
+        episode_id TEXT NOT NULL,
+        revision_no INTEGER NOT NULL,
+        revision_id TEXT NOT NULL,
+        slope_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        change_type TEXT NOT NULL,
+        reason_code TEXT NOT NULL,
+        contract_version INTEGER NOT NULL,
+        config_hash TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_utc TEXT NOT NULL,
+        UNIQUE (episode_id, revision_no, slope_id, action)
+    );
     """
 
     def __init__(self, db_path: str | Path) -> None:

@@ -10,6 +10,12 @@ from typing import Any, Sequence
 
 from .orchard_feat_vault import RollbackTargetMissingError, StaleContractVersionError
 from .pipeline import OrchardMistPipeline
+from .spray_revision import (
+    BackfillIdempotencyConflictError,
+    EpisodeAlreadyIssuedError,
+    EpisodeNotFoundError,
+    RevisionConflictError,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -41,6 +47,27 @@ def build_parser() -> argparse.ArgumentParser:
 
     probe_p = sub.add_parser("probe", help="Run offline drift and frost-alert calibration probe")
     probe_p.add_argument("--input", required=False, help="Path to drift/slice evaluation JSON")
+
+    rev_p = sub.add_parser(
+        "revision",
+        help="Issue original spray frames, submit idempotent backfills, or read revision state",
+    )
+    rev_p.add_argument(
+        "--action",
+        choices=["scenario", "issue", "backfill", "current", "history", "detail", "dispatch", "agreement"],
+        default="scenario",
+    )
+    rev_p.add_argument("--input", required=False, help="Path to revision request/scenario JSON")
+    rev_p.add_argument("--episode-id", default=None, help="Episode id for read actions")
+    rev_p.add_argument("--backfill-id", default=None, help="Backfill idempotency key for backfill action")
+    rev_p.add_argument("--expected-revision", type=int, default=None, help="Optimistic base revision no")
+    rev_p.add_argument("--revision-no", type=int, default=None, help="Specific revision to fetch")
+
+    sub.add_parser("revision-demo", help="Run the bundled station-difference backfill reconciliation scenario")
+
+    backfill_p = sub.add_parser("backfill", help="Submit one idempotent spray-recommendation backfill from JSON")
+    backfill_p.add_argument("--input", required=True, help="Path to backfill request JSON")
+    backfill_p.add_argument("--expected-revision", type=int, default=None)
     return parser
 
 
@@ -105,6 +132,103 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
             calibration_temperature=float(payload.get("calibration_temperature", 1.35)),
         )
         out = report.to_dict()
+    elif args.command == "revision-demo":
+        out = pipe.run_revision_demo()
+    elif args.command == "backfill":
+        req = json.loads(Path(args.input).read_text(encoding="utf-8"))
+        try:
+            result = pipe.revision_ledger.submit_backfill(
+                episode_id=str(req["episode_id"]),
+                backfill_id=str(req.get("backfill_id") or req.get("idempotency_key")),
+                slopes=req["slopes"],
+                decision_ts_utc=str(req.get("decision_ts_utc") or "2026-04-03T02:30:00Z"),
+                contract=req.get("contract"),
+                expected_revision_no=args.expected_revision
+                if args.expected_revision is not None
+                else req.get("expected_revision_no"),
+                station_coverage=req.get("station_coverage"),
+                stations=req.get("stations"),
+            )
+            out = {"ok": True, "result": result.to_dict()}
+        except (RevisionConflictError, EpisodeNotFoundError) as exc:
+            print(json.dumps({"ok": False, "error_code": getattr(exc, "code", None), "error": str(exc)},
+                             ensure_ascii=False, indent=2))
+            return 2
+    elif args.command == "revision":
+        ledger = pipe.revision_ledger
+        if args.action == "scenario":
+            scenario = _load_payload(args.input, "sample_data/spray_revision_scenario.json")
+            out = pipe.run_revision_scenario(scenario)
+        elif args.action in ("issue", "backfill"):
+            if not args.input:
+                parser.error(f"revision --action {args.action} requires --input <request.json>")
+            req = json.loads(Path(args.input).read_text(encoding="utf-8"))
+            try:
+                if args.action == "issue":
+                    result = ledger.register_original(
+                        episode_id=str(req["episode_id"]),
+                        slopes=req["slopes"],
+                        decision_ts_utc=str(req.get("decision_ts_utc") or "2026-04-03T02:30:00Z"),
+                        contract=req.get("contract"),
+                        idempotency_key=req.get("idempotency_key"),
+                        station_coverage=req.get("station_coverage"),
+                        stations=req.get("stations"),
+                    )
+                else:
+                    backfill_id = args.backfill_id or req.get("backfill_id") or req.get("idempotency_key")
+                    result = ledger.submit_backfill(
+                        episode_id=str(req["episode_id"]),
+                        backfill_id=str(backfill_id),
+                        slopes=req["slopes"],
+                        decision_ts_utc=str(req.get("decision_ts_utc") or "2026-04-03T02:30:00Z"),
+                        contract=req.get("contract"),
+                        expected_revision_no=(
+                            args.expected_revision
+                            if args.expected_revision is not None
+                            else req.get("expected_revision_no")
+                        ),
+                        station_coverage=req.get("station_coverage"),
+                        stations=req.get("stations"),
+                    )
+                out = {"ok": True, "result": result.to_dict()}
+            except (RevisionConflictError, EpisodeNotFoundError) as exc:
+                print(json.dumps({"ok": False, "error_code": getattr(exc, "code", None), "error": str(exc)},
+                                 ensure_ascii=False, indent=2))
+                return 2
+        else:
+            req = json.loads(Path(args.input).read_text(encoding="utf-8")) if args.input else {}
+            episode_id = args.episode_id or req.get("episode_id")
+            if not episode_id:
+                parser.error("revision read actions require --episode-id (or episode_id in --input)")
+            episode_id = str(episode_id)
+            if args.action == "current":
+                out = {"ok": True, "result": ledger.read_current_result(episode_id).to_dict()}
+            elif args.action == "history":
+                out = {
+                    "ok": True,
+                    "episode_id": episode_id,
+                    "revisions": [snap.to_dict() for snap in ledger.list_revisions(episode_id)],
+                }
+            elif args.action == "detail":
+                revision_no = args.revision_no if args.revision_no is not None else req.get("revision_no")
+                snap = ledger.get_revision(episode_id, int(revision_no) if revision_no is not None else None)
+                frame = ledger.get_issued_frame(snap.revision_id)
+                out = {"ok": True, "revision": snap.to_dict(), "audit_entry": frame["audit_entry"]}
+            elif args.action == "dispatch":
+                commands = ledger.list_dispatch_commands(
+                    episode_id, args.revision_no
+                )
+                out = {
+                    "ok": True,
+                    "episode_id": episode_id,
+                    "commands": [c.to_dict() for c in commands],
+                    "dispatch_state": ledger.read_dispatch_state(episode_id),
+                }
+            elif args.action == "agreement":
+                report = ledger.verify_audit_agreement(episode_id)
+                out = {"ok": True, "agreement": report.to_dict()}
+            else:  # pragma: no cover - argparse choices guard
+                parser.error(f"Unknown revision action: {args.action}")
     else:
         parser.error(f"Unknown command: {args.command}")
         return 1

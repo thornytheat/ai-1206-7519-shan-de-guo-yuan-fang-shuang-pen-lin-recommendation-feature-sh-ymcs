@@ -45,3 +45,17 @@
 | `STALE_CONTRACT_VERSION` | `orchard_feat_vault` | 并发提交版本过期，事务回滚拒绝覆盖 |
 | `DEGRADED_STORAGE_FALLBACK` | `orchard_wal_db` | 主库路径不可写，切换至可写临时兜底库运行 |
 | `EMPTY_SLICE` / `ALL_NEGATIVE_BUCKET` | `orchard_drift_eval` | 切片样本为空或无正例霜冻事件，返回安全隔离指标 |
+| `STALE_REVISION` | `spray_revision` | 补报携带的 `expected_revision_no` 落后于 episode 当前修订号，事务回滚拒绝覆盖现行修订（HTTP 409） |
+| `REVISION_EPISODE_NOT_FOUND` | `spray_revision` | 对未签发原帧的 episode 读取修订或提交补报，返回 404 |
+| `EPISODE_ALREADY_ISSUED` | `spray_revision` | 同一 episode 已存在原帧修订，二次原帧签发被拒绝；更正必须走补报修订 |
+| `BACKFILL_IDEMPOTENCY_KEY_MISMATCH` | `spray_revision` | 同一 `(episode_id, backfill_id)` 复用但请求指纹不同，拒绝用新载荷顶替已生效补报 |
+| `REVISION_AUDIT_DISAGREEMENT` | `spray_revision` | 调度回读摘要与哈希链审计载荷/链上哈希不一致，`verify_audit_agreement` 返回 `agreed=false` 与失配明细 |
+
+## 5. 喷淋推荐修订对账语义 (`spray_revision`)
+
+1. **修订编号**：每个决策批次 `episode_id` 的原帧签发为 `revision_no=1`（`kind=original`）；每次被接受的补报在同一 WAL `BEGIN IMMEDIATE` 事务中递增为 `2,3,…`（`kind=backfill`），并更新 `spray_episode_pointer` 单指针。修订 ID 稳定为 `{episode_id}:rev{n}`，同时作为审计链 `frame_id`。
+2. **推荐判定**：沿用特征流水线同一规则——`wet_bulb_temp_c <= frost_trigger_wet_bulb_c`（默认 `1.2°C`，边界含等号）或校准霜冻概率 `calibrated_frost_prob >= frost_probability_threshold`（默认 `0.55`）即 `recommended=true`；缺湿球/概率信号时由温度/露点/辐射经 Stull 与温度缩放校准算子派生。
+3. **坡面差异与分发**：合并补报证据时，补报覆盖坡面以新判定替换，未覆盖坡面原样结转；逐坡面输出 `RECOMMENDATION_ADDED`（`False→True`，`START_SPRAY`）、`RECOMMENDATION_WITHDRAWN`（`True→False`，`STOP_SPRAY`）、`RECOMMENDATION_STABLE_*` / `STATION_SOURCE_CHANGED_*` / `SLOPE_CARRIED_FORWARD`（均 `NO_DISPATCH`）、`SLOPE_SCOPE_ADDED`。分发指令仅来自翻转与新增建议喷淋的坡面，指令 ID 为 `cmd:{episode}:rev{n}:{slope}:{action}`。
+4. **幂等并发**：幂等键域为 `(episode_id, backfill_id)`，请求指纹为规范化 JSON 的 SHA-256；相同键+相同指纹的并发/重试返回已提交结果且 `idempotent_replay=true`，不新增修订、审计链接或指令；相同键+不同指纹抛 `BACKFILL_IDEMPOTENCY_KEY_MISMATCH`。
+5. **乐观锁**：补报可携带 `expected_revision_no`（别名 `base_revision_no`），与指针当前号不符即抛 `STALE_REVISION`，旧请求不得盖掉现行修订；键命中的合法重试优先回放，不受版本号影响。
+6. **审计认同与口径冻结**：`content_digest = SHA256(canonical({episode, revision_no, kind, decision_ts, contract{version,config_hash,thresholds}, recommendations{slope:…}, station_coverage}))`；`result_digest` 再覆盖差异、指令与站点集差。修订与审计链链接同事务原子写入；每条推荐冻结其计算时的 `contract_version/config_hash` 与阈值快照，契约升版/回滚不重算、不改写历史修订。
